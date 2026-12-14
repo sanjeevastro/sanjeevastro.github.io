@@ -642,7 +642,31 @@
   .gear-toggle .press-light {display:block}
   .gear-toggle .press-light i {position:absolute}
   .gear-toggle .press-light i::before,.gear-toggle .press-light i::after {display:none}
-  .viewer.pre .viewer-info,.viewer.pre .viewer-bar {transform:none}
+  /* Photo and metadata enter together. The graph stays beneath the photo. */
+  .viewer-scroll {overflow-x:hidden}
+  .viewer-inner {max-width:1680px;padding-inline:clamp(28px,4vw,72px)}
+  .viewer-body {grid-template-columns:minmax(0,1fr) clamp(288px,25vw,372px);column-gap:clamp(30px,4vw,68px)}
+  .viewer-info {grid-column:2;grid-row:1;align-self:center;min-width:0}
+  .viewer-slot,.zoom-toolbar,.zoom-hint,.histogram {grid-column:1}
+  .viewer-slot {height:max(240px,calc(100svh - 130px))}
+  .viewer.pre .viewer-bar,.viewer.pre .viewer-info {opacity:1;transform:none}
+  @keyframes details-in {
+    0%,20% {opacity:0;transform:translate3d(28px,0,0)}
+    100% {opacity:1;transform:translate3d(0,0,0)}
+  }
+  @keyframes tools-in {0%,20% {opacity:0} 100% {opacity:1}}
+  @media(prefers-reduced-motion:no-preference) {
+    .viewer:not([hidden]) .viewer-info {animation:details-in 480ms cubic-bezier(.22,.68,.26,1) both}
+    .viewer:not([hidden]) :is(.zoom-toolbar,.zoom-hint,.histogram,.viewer-bar) {animation:tools-in 340ms ease-out both}
+  }
+  @media(max-width:900px) {
+    .viewer-inner {padding-inline:var(--gutter)}
+    .viewer-body {grid-template-columns:minmax(0,1fr)}
+    .viewer-slot,.zoom-toolbar,.zoom-hint,.histogram,.viewer-info {grid-column:1}
+    .viewer-slot {width:calc(100% + 2 * var(--gutter));margin-inline:calc(-1 * var(--gutter));height:auto;aspect-ratio:var(--image-ratio,1.5);min-height:0;max-height:66svh}
+    .viewer-info {grid-row:4;align-self:start;margin-top:26px}
+    .histogram {grid-row:5;margin-top:36px}
+  }
 </style>
 </head>
 
@@ -2092,10 +2116,17 @@
 
   function fillViewer(i) {
     var im = IMAGES[i];
+    var reference=$('[data-open="'+i+'"] .media img',views[currentRoute]);
+    vSlot.style.setProperty('--image-ratio',reference&&reference.naturalWidth?reference.naturalWidth/reference.naturalHeight:1.5);
     fillExposure(im);
     vMedia.className = 'viewer-media'; vMedia.setAttribute('data-file', im.src);
     resetPhotoZoom();
     vMedia.innerHTML = '<div class="zoom-stage"><img crossorigin="anonymous" src="' + esc(im.src) + '" alt="' + esc(im.alt) + '" draggable="false" data-fallback></div>';
+    var currentImage=$('img',vMedia);
+    function fitToImage(){
+      if(vMedia.contains(currentImage)&&currentImage.naturalWidth)vSlot.style.setProperty('--image-ratio',currentImage.naturalWidth/currentImage.naturalHeight);
+    }
+    if(currentImage.complete)fitToImage();else currentImage.addEventListener('load',fitToImage,{once:true});
     watchImages(vMedia);
     loadHistogram($('img', vMedia), im);
     $('#v-title').textContent = im.title;
@@ -2115,11 +2146,13 @@
     cancelSkyJourney();
     if(activeFlight)activeFlight();
     vs.order = currentRoute==='home' ? highlights : allPhotos;
+    var sourceImage=originMedia&&$('img',originMedia);
+    var startRect=sourceImage&&sourceImage.getBoundingClientRect();
     vs.open = true; vs.index = i; vs.opener = opener;
     fillViewer(i);
     viewer.classList.add('pre'); viewer.hidden = false; vScroll.scrollTop = 0;
     document.documentElement.classList.add('locked'); setInert(true);
-    flyPhoto(true);
+    flyPhoto(true,originMedia,startRect);
     requestAnimationFrame(function () { viewer.classList.remove('pre'); });
     $('#v-close').focus({ preventScroll: true });
   }
@@ -2136,6 +2169,7 @@
     
     if(activeFlight)activeFlight();
     if(skip!==true)flyPhoto(false);
+    if(viewer.getAnimations)viewer.getAnimations().forEach(function(a){a.cancel();});
     viewer.hidden=true;viewer.classList.remove('pre','leaving','swapping');
     document.documentElement.classList.remove('locked');setInert(false);
     vs.open=false;vs.closing=false;
@@ -2206,15 +2240,21 @@
     transient(layer,[{opacity:.1},{opacity:.66,offset:.2},{opacity:0}],340);
   },true);
   // Match the actual fitted photo, excluding the viewer's black margins.
-  function flyPhoto(opening){
+  function flyPhoto(opening,originMedia,startRect){
     if(activeFlight)activeFlight();
     if(reduce()||!vMedia.animate)return;
     var link=vs.opener;
     if(!link||+link.dataset.open!==vs.index)link=$('[data-open="'+vs.index+'"]',views[currentRoute]);
-    var thumb=link&&$('.media img',link);
+    var thumb=originMedia?$('img',originMedia):link&&$('.media img',link);
     if(!thumb||!thumb.naturalWidth)return;
-    var slot=vSlot.getBoundingClientRect(),small=thumb.getBoundingClientRect();
+    var slot=vSlot.getBoundingClientRect(),small=startRect||thumb.getBoundingClientRect();
     if(!small.width||!slot.width||small.bottom<=0||small.top>=innerHeight||small.right<=0||small.left>=innerWidth)return;
+    if(opening){
+      // Expand an opaque backdrop out of the source frame while the photo moves above it.
+      var top=Math.max(0,small.top),right=Math.max(0,innerWidth-small.right);
+      var bottom=Math.max(0,innerHeight-small.bottom),left=Math.max(0,small.left);
+      viewer.animate([{clipPath:'inset('+top+'px '+right+'px '+bottom+'px '+left+'px)'},{clipPath:'inset(0px 0px 0px 0px)'}],{duration:240,easing:'cubic-bezier(.14,.68,.29,1)'});
+    }
     var fit=Math.min(slot.width/thumb.naturalWidth,slot.height/thumb.naturalHeight);
     var w=thumb.naturalWidth*fit,h=thumb.naturalHeight*fit;
     var x=slot.left+(slot.width-w)/2,y=slot.top+(slot.height-h)/2;
@@ -2230,7 +2270,9 @@
     // Leave the zoom surface interactive while the photograph travels.
     hidden.style.visibility=opening?'':'hidden';
     if(opening)hidden.style.opacity='0';
-    var anim=copy.animate([{transform:opening?a:b},{transform:opening?b:a}],{duration:opening?365:310,easing:SHEET,fill:'both'});
+    var anim=copy.animate([{transform:opening?a:b},{transform:opening?b:a}],{
+      duration:opening?460:340,easing:'cubic-bezier(.28,.08,.18,1)',fill:'both'
+    });
     function clear(){
       if(activeFlight!==clear)return;
       copy.remove();hidden.style.visibility='';hidden.style.opacity='';
@@ -2241,6 +2283,7 @@
   }
   reduceMQ.addEventListener('change',function(){
     if(!reduce())return;
+    if(viewer.getAnimations)viewer.getAnimations().forEach(function(a){a.cancel();});
     if(activeFlight)activeFlight();
     $$('.press-light').forEach(function(n){n.remove();});
     $$('button,.btn').forEach(function(b){b.getAnimations().forEach(function(a){a.finish();});});
