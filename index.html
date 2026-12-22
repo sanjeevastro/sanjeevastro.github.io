@@ -476,7 +476,8 @@
     .has-ascii .hero {position:sticky;top:0}
     .has-ascii #ascii,.has-ascii .cue {display:block}
     .has-ascii .hero-media {transform:scale(var(--scale,1.2))}
-    .has-ascii .hero-media img {opacity:var(--photo,.17)}
+    .has-ascii .hero-media img {opacity:var(--photo,0);height:var(--frame,100%);margin-block:auto;
+      -webkit-mask-image:var(--feather,none);mask-image:var(--feather,none)}
     .has-ascii .hero::after {opacity:var(--shade,1)}
     .has-ascii #ascii {opacity:var(--ink,1)}
     .has-ascii .hero-inner {opacity:var(--title,0);transform:translateY(var(--rise,24px))}
@@ -1249,23 +1250,35 @@
   window.addEventListener('resize', function () { kick(); positionThumb(); updateRail(); });
 
   // Render the text from the photograph once per viewport size. The full field
-  // on phones starts wider, then zooms into registration with the photo.
+  // on phones shares one centered crop and zoom with the photograph.
   var intro=$('#intro'), heroEl=$('#hero'), photo=$('#hero-media img'), art=$('#ascii');
   var ink=art.getContext('2d'), points=[], atlas, twinkle, lastW=0,lastH=0;
-  var lastProgress=-1,lastDraw=0,sampleRetries=0,registration=1,plate,glow,cellWidth,cellHeight;
+  var lastProgress=-1,lastDraw=0,sampleRetries=0,zoom=1,plate,glow,sparks,stars,cellWidth,cellHeight;
   function ramp(a,b,v){var t=clamp((v-a)/(b-a));return t*t*(3-2*t);}
   function compose(w,h){
-    var phone=w<720, unit=Math.max(phone?4.1:4.8,Math.sqrt(w*h/60000));
+    var phone=w<720, unit=Math.max(phone?3.25:4.25,Math.sqrt(w*h/74000));
     var nx=Math.round(w/unit),ny=Math.round(h/(unit*1.62));
     var dpr=Math.min(2.5,Math.max(1.5,devicePixelRatio||1),Math.sqrt(6000000/(w*h)));
     art.width=Math.round(w*dpr);art.height=Math.round(h*dpr);
     cellWidth=art.width/nx;cellHeight=art.height/ny;
     var sample=document.createElement('canvas');sample.width=nx*3;sample.height=ny*3;
     var ctx=sample.getContext('2d'), k=Math.max(w/photo.naturalWidth,h/photo.naturalHeight);
-    registration=Math.max(1,.475*photo.naturalWidth*k/w);
-    var sw=w/k*registration,sh=h/k*registration;
+    // Fit the full disk on narrow displays. Zoom only the common parent.
+    zoom=Math.max(1,.505*photo.naturalWidth*k/w);
+    var sw=w/k*zoom,sh=Math.min(photo.naturalHeight,h/k*zoom);
+    var frame=1/zoom;
+    heroEl.style.setProperty('--frame',(100*frame)+'%');
+    heroEl.style.setProperty('--feather',zoom>1.001?
+      'linear-gradient(transparent,black 13%,black 87%,transparent)':'none');
     ctx.imageSmoothingQuality='high';
-    ctx.drawImage(photo,(photo.naturalWidth-sw)/2,(photo.naturalHeight-sh)/2,sw,sh,0,0,nx*3,ny*3);
+    ctx.drawImage(photo,(photo.naturalWidth-sw)/2,(photo.naturalHeight-sh)/2,sw,sh,
+      0,ny*1.5*(1-frame),nx*3,ny*3*frame);
+    // M31 and its companions measured in the 3720 x 2414 photograph.
+    var span=art.width*photo.naturalWidth/sw;
+    function anchor(u,v){
+      return [art.width/2+(u-.5)*span,art.height/2+(v-.5)*span*photo.naturalHeight/photo.naturalWidth];
+    }
+    var core=anchor(.497,.491),m32=anchor(.398,.496),m110=anchor(.599,.656);
     var bytes=ctx.getImageData(0,0,nx*3,ny*3).data;
     if(!bytes[4*(Math.floor(ny*1.5)*nx*3+Math.floor(nx*1.5))+3]){points=[];return;}
     var lum=new Float32Array(nx*ny),warm=new Float32Array(nx*ny),peaks=new Float32Array(nx*ny);
@@ -1280,8 +1293,8 @@
     }
     var words=['andromeda / M31 / ','M31 + NGC224 + ','messier 31 : ','ANDROMEDA - '];
     var chars=Array.from(new Set(words.join('')+'.:*+x%@#=;~o'));
-    var colors=['#4855c7','#507fff','#60baff','#a8e4ff','#9a88ff','#cebcff',
-      '#f39888','#ffbc79','#ffdfac','#fff1cf','#fffdf1'];
+    var colors=['#72809c','#929fba','#a6bdd5','#c5d9e8','#aaa9bd','#c8c5d2',
+      '#bca9a1','#d0bba5','#e3d4c3','#f5eee3','#fffefa'];
     atlas=document.createElement('canvas');atlas.width=chars.length*24;atlas.height=colors.length*36;
     var pen=atlas.getContext('2d');
     pen.font='bold 32px monospace';pen.textBaseline='middle';pen.textAlign='center';
@@ -1293,73 +1306,115 @@
     var light=glow.getContext('2d');
     points=[];
     for(y=0;y<ny;y++){
-      var line=words[Math.floor(rand()*words.length)],offset=Math.floor(rand()*line.length),useWords=rand()<.68;
+      var line=words[Math.floor(rand()*words.length)],offset=Math.floor(rand()*line.length),useWords=rand()<.48;
       for(x=0;x<nx;x++){
         i=y*nx+x;
         var L=lum[i],peak=peaks[i],noise=rand(),star=peak-L>13&&peak>L*1.45;
         if(L<25&&!star&&noise>(phone ? .016 : .01))continue;
-        var field=L<25||star;
+        var field=L<25||(star&&L<45);
         var mean=0,count=0;
         for(var b=-3;b<=3;b+=2)for(var a=-4;a<=4;a+=2){
           if(x+a<0||x+a>=nx||y+b<0||y+b>=ny)continue;
           mean+=lum[i+b*nx+a];count++;
         }
-        var edge=L-mean/count,signal=clamp((L-23+edge*1.65)/150);
-        var strength=Math.pow(signal,.57);
-        var shade=strength;
+        // Suppress negative local contrast in the dust lanes, including
+        // darker strips that have a high absolute brightness near the core.
+        var edge=L-mean/count;
+        var contrast=clamp((L-22+edge*2.2)/172),strength=Math.sqrt(contrast);
         var col=warm[i]>9?(L>156?10:L>121?9:L>86?8:L>59?7:6):
-          (warm[i]>-2&&L>42?(L>68?5:4):shade>.44?3:shade>.25?2:shade>.12?1:0);
-        var ch=useWords&&L>38?line[(x+offset)%line.length]:'.:;=+xox%#@'[Math.round(strength*10)];
-        var alpha=.22+.78*Math.min(1,strength*1.65),scatter=rand()<(L>65 ? .012 : .075);
+          (warm[i]>-2&&L>42?(L>68?5:4):strength>.44?3:strength>.25?2:strength>.12?1:0);
+        var ch=useWords&&contrast>.09?line[(x+offset)%line.length]:'.:;=+xox%#@'[Math.round(strength*10)];
+        var alpha=.12+.88*Math.min(1,strength*1.24);
         if(field){
           var power=star?clamp((peak-33)/90):rand()*.28;
           ch=power>.73?'+':power>.43?'*':power>.25?':':'.';
           col=rand()<.18?8:rand()<.6?3:5;
-          alpha=.36+power*.64;scatter=!star;
+          alpha=.36+power*.64;
         }else{
           if(L<35&&noise>ramp(24,35,L))continue;
           if(ch===' ')ch='.';
-          light.fillStyle=colors[col];light.globalAlpha=alpha*alpha*(.68+.32*signal);light.fillRect(x,y,1,1);
+          light.fillStyle=colors[col];light.globalAlpha=alpha*alpha*(.48+.52*contrast);light.fillRect(x,y,1,1);
         }
-        points.push({x:x*cellWidth,y:y*cellHeight,s:chars.indexOf(ch)*24,c:col*36,
-          dx:scatter?(rand()-.5)*art.width*.42:0,dy:scatter?(rand()-.5)*art.height*.45:0,
-          alpha:alpha,phase:rand()*6.28,star:field,wave:(x/nx-y/ny)*5});
+        var px=(x+.5)*cellWidth,py=(y+.5)*cellHeight;
+        var satellite=Math.hypot(px-m32[0],py-m32[1])<span*.012?m32:
+          Math.hypot(px-m110[0],py-m110[1])<span*.027?m110:null;
+        var center=satellite||core,dx=px-center[0],dy=py-center[1];
+        // Work in the inclined disk plane. The inverse rotation below
+        // returns every letter to its own sampled pixel at the end.
+        var tilt=satellite?0:-.665,cs=Math.cos(tilt),sn=Math.sin(tilt);
+        var ratio=satellite ? .72:.37;
+        var u=cs*dx+sn*dy,v=(cs*dy-sn*dx)/ratio;
+        var radius=clamp(Math.hypot(u,v)/(span*(satellite ? .032:.245)));
+        var phase=rand()*Math.PI*2;
+        // Gather the cloud into two trailing arcs midway through the
+        // scroll. Each glyph keeps its own final radius and position.
+        var theta=Math.atan2(v,u),r=Math.hypot(u,v);
+        var offsetAngle=theta+radius*3.8;
+        offsetAngle-=Math.PI*Math.round(offsetAngle/Math.PI);
+        points.push({x:px-cellWidth/2,y:py-cellHeight/2,s:chars.indexOf(ch)*24,c:col*36,
+          u:u,v:v,cs:cs,sn:sn,ratio:ratio,r:r,theta:theta,
+          turn:4.3-1.8*radius+.2*rand(),bend:satellite?0:offsetAngle,
+          delay:.066*radius+.018*rand(),reach:span*(satellite ? .042 : .185)*(.68+.5*rand())*Math.min(1,radius*4.8),
+          driftX:Math.cos(phase),driftY:Math.sin(phase),
+          alpha:alpha,phase:phase,star:field,wave:(x/nx-y/ny)*5});
       }
     }
-    // Cache settled rows. Only loose characters, stars and highlights move.
+    // Once assembled, redraw only twinkling stars and travelling glints.
     plate=document.createElement('canvas');plate.width=art.width;plate.height=art.height;
     var base=plate.getContext('2d');
-    base.globalAlpha=.36;
+    base.globalAlpha=.29;
     base.drawImage(glow,0,0,art.width,art.height);
-    points=points.filter(function(q){
-      if(q.star||q.dx)return true;
+    sparks=points.filter(function(q){
+      if(q.star)return true;
       base.globalAlpha=q.alpha;
       base.drawImage(atlas,q.s,q.c,24,36,q.x,q.y,cellWidth,cellHeight);
       return q.phase<1.5;
     });
+    stars=sparks.filter(function(q){return q.star;});
     lastW=w;lastH=h;lastDraw=0;lastProgress=-1;
   }
   function drawInk(p){
     clearTimeout(twinkle);
-    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=.69)return;
-    var now=performance.now(),t=ramp(0,.36,p);
+    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=.72)return;
+    var now=performance.now(),settled=p>=.44;
     if(lastProgress!==p||now-lastDraw>70){
       lastDraw=now;lastProgress=p;
       ink.clearRect(0,0,art.width,art.height);
-      ink.drawImage(plate,0,0);
-      ink.globalCompositeOperation='lighter';
-      var time=now*.0013;
-      for(var i=0;i<points.length;i++){
-        var q=points[i],dist=(1-t)*(1-t);
-        var pulse=q.star ? .78+.22*Math.sin(time+q.phase) :
-          q.dx ? 1-.36*dist : .83*Math.pow(.5+.5*Math.cos(time-q.wave+q.phase),6);
-        ink.globalAlpha=q.alpha*pulse;
-        ink.drawImage(atlas,q.s,q.c,24,36,q.x+q.dx*dist,q.y+q.dy*dist,cellWidth,cellHeight);
+      if(settled)ink.drawImage(plate,0,0);
+      else if(p>.34){
+        ink.globalAlpha=.29*ramp(.34,.44,p);
+        ink.drawImage(glow,0,0,art.width,art.height);
       }
-      ink.globalAlpha=1;
-      ink.globalCompositeOperation='source-over';
+      var time=now*.0013,items=settled?stars:points;
+      for(var i=0;i<items.length;i++){
+        var q=items[i],x=q.x,y=q.y,alpha=q.alpha;
+        if(q.star){
+          var flash=Math.pow(.5+.5*Math.sin(time*1.5+q.phase),6);
+          alpha=Math.min(1,alpha*.75+.48*flash);
+        }else if(!settled){
+          var d=1-ramp(0,.354,p-q.delay);
+          var gather=4*d*(1-d);
+          var angle=q.theta+q.turn*d-q.bend*.91*gather;
+          var radius=q.r+q.reach*d;
+          var du=radius*Math.cos(angle)-q.u,dv=(radius*Math.sin(angle)-q.v)*q.ratio;
+          var drift=d*d*d*q.reach*.39;
+          x+=q.cs*du-q.sn*dv+drift*q.driftX;
+          y+=q.sn*du+q.cs*dv+drift*q.driftY;
+          alpha*=1-.19*d;
+        }
+        ink.globalAlpha=alpha;
+        ink.drawImage(atlas,q.s,q.c,24,36,x,y,cellWidth,cellHeight);
+      }
+      ink.globalCompositeOperation='lighter';
+      var glint=ramp(.34,.44,p);
+      for(var j=0;glint&&j<sparks.length;j++){
+        var a=sparks[j];if(a.star)continue;
+        ink.globalAlpha=glint*a.alpha*.68*Math.pow(.5+.5*Math.cos(time-a.wave+a.phase),6);
+        ink.drawImage(atlas,a.s,a.c,24,36,a.x,a.y,cellWidth,cellHeight);
+      }
+      ink.globalAlpha=1;ink.globalCompositeOperation='source-over';
     }
-    twinkle=setTimeout(function(){drawInk(p);},85);
+    twinkle=setTimeout(function(){drawInk(p);},95);
   }
   function refreshIntro(){
     clearTimeout(twinkle);
@@ -1387,11 +1442,11 @@
   }
   track(intro,function(){return progress(intro);},function(p){
     if(!intro.classList.contains('has-ascii'))return;
-    var mix=ramp(.49,.69,p),title=ramp(.57,.85,p);
+    var mix=ramp(.53,.72,p),title=ramp(.74,.96,p);
     var style=heroEl.style;
-    style.setProperty('--scale',1+.33*ramp(1,.25,p)*ramp(.65,1.4,lastW/lastH));
+    var wide=1+.28*ramp(0,.44,p)*(1-ramp(.72,.97,p))*ramp(.65,1.4,lastW/lastH);
+    style.setProperty('--scale',wide+(zoom-1)*ramp(.72,.97,p));
     style.setProperty('--photo',mix);style.setProperty('--shade',.18+.82*mix);
-    art.style.transform='scale('+(1+(registration-1)*ramp(.23,.51,p))+')';
     style.setProperty('--ink',1-mix);
     style.setProperty('--title',title);style.setProperty('--links',title>.05?'auto':'none');
     style.setProperty('--rise',(1-title)*28+'px');
