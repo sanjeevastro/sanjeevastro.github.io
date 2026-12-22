@@ -11,7 +11,7 @@
 <!-- EDIT: for link previews, use the full URL, e.g. https://YOURNAME.github.io/REPO/images/hero.jpg -->
 <meta property="og:title" content="Sanjeev Astro">
 <meta property="og:description" content="Astrophotography, from faint light to fine detail.">
-<meta property="og:image" content="https://sanjeevastro.github.io/images/image-03.jpg?v=abf21a27">
+<meta property="og:image" content="https://sanjeevastro.github.io/images/andromeda-m31.jpg?v=1509d80e">
 
 <script>document.documentElement.classList.add('js');</script>
 
@@ -477,6 +477,7 @@
     .has-ascii #ascii,.has-ascii .cue {display:block}
     .has-ascii .hero-media {transform:scale(var(--scale,1.2))}
     .has-ascii .hero-media img {opacity:var(--photo,.17)}
+    .has-ascii .hero::after {opacity:var(--shade,1)}
     .has-ascii #ascii {opacity:var(--ink,1)}
     .has-ascii .hero-inner {opacity:var(--title,0);transform:translateY(var(--rise,24px))}
     .has-ascii .hero-inner:focus-within {opacity:1;transform:none}
@@ -557,7 +558,6 @@
     .js .waiting .cue {display:block}
     .js .waiting .hero-media img {opacity:.19}
     .has-ascii .hero-inner:not(:focus-within) {pointer-events:var(--links,none)}
-    .has-ascii .hero-media img {filter:grayscale(var(--mono,1))}
   }
   @media(prefers-reduced-motion:no-preference) {
     .js #intro.waiting {height:255vh;height:255svh}
@@ -694,7 +694,7 @@
     <div id="intro" class="waiting">
       <div class="hero" id="hero">
         <div class="hero-media" id="hero-media">
-          <img crossorigin="anonymous" src="images/image-03.jpg?v=abf21a27" alt="The Andromeda Galaxy with a bright center and extended disk" fetchpriority="high" decoding="async">
+          <img crossorigin="anonymous" src="images/andromeda-m31.jpg?v=1509d80e" alt="The Andromeda Galaxy with a bright center and extended disk" fetchpriority="high" decoding="async">
           <canvas id="ascii" aria-hidden="true"></canvas>
         </div>
         <div class="wrap hero-inner" id="hero-inner">
@@ -1248,56 +1248,118 @@
   window.addEventListener('scroll', function () { kick(); refreshHeader(); }, { passive: true });
   window.addEventListener('resize', function () { kick(); positionThumb(); updateRail(); });
 
-  // Sample the same center crop as object-fit: cover. A tiny glyph atlas keeps
-  // font rasterization out of the animation loop, especially on phones.
+  // Render the text from the photograph once per viewport size. The full field
+  // on phones starts wider, then zooms into registration with the photo.
   var intro=$('#intro'), heroEl=$('#hero'), photo=$('#hero-media img'), art=$('#ascii');
   var ink=art.getContext('2d'), points=[], atlas, twinkle, lastW=0,lastH=0;
-  var lastProgress=-1,lastDraw=0,cellWidth,cellHeight,sampleRetries=0;
+  var lastProgress=-1,lastDraw=0,sampleRetries=0,registration=1,plate,glow,cellWidth,cellHeight;
   function ramp(a,b,v){var t=clamp((v-a)/(b-a));return t*t*(3-2*t);}
   function compose(w,h){
-    var phone=w<720, unit=Math.max(phone?7:6,Math.sqrt(w*h/(phone?5700:21800)));
-    var nx=Math.floor(w/unit),ny=Math.floor(h/(unit*1.46));
-    var dpr=Math.min(devicePixelRatio||1,phone?1.5:2);
+    var phone=w<720, unit=Math.max(phone?4.1:4.8,Math.sqrt(w*h/60000));
+    var nx=Math.round(w/unit),ny=Math.round(h/(unit*1.62));
+    var dpr=Math.min(2.5,Math.max(1.5,devicePixelRatio||1),Math.sqrt(6000000/(w*h)));
     art.width=Math.round(w*dpr);art.height=Math.round(h*dpr);
     cellWidth=art.width/nx;cellHeight=art.height/ny;
-    var sample=document.createElement('canvas');sample.width=nx;sample.height=ny;
+    var sample=document.createElement('canvas');sample.width=nx*3;sample.height=ny*3;
     var ctx=sample.getContext('2d'), k=Math.max(w/photo.naturalWidth,h/photo.naturalHeight);
-    var sw=w/k,sh=h/k;
+    registration=Math.max(1,.475*photo.naturalWidth*k/w);
+    var sw=w/k*registration,sh=h/k*registration;
     ctx.imageSmoothingQuality='high';
-    ctx.drawImage(photo,(photo.naturalWidth-sw)/2,(photo.naturalHeight-sh)/2,sw,sh,0,0,nx,ny);
-    var bytes=ctx.getImageData(0,0,nx,ny).data;
-    var chars=' .:*+#@',rand=mulberry32(31);
-    atlas=document.createElement('canvas');
-    atlas.width=7*24;atlas.height=32;
-    var pen=atlas.getContext('2d');
-    pen.fillStyle='#fff';pen.font='26px monospace';pen.textBaseline='middle';pen.textAlign='center';
-    for(var a=1;a<7;a++)pen.fillText(chars[a],a*24+12,16);
-    points=[];
-    for(var i=0;i<nx*ny;i++){
-      var j=i*4,L=.2126*bytes[j]+.7152*bytes[j+1]+.0722*bytes[j+2];
-      var glyph=L<11?0:L<18?1:L<29?2:L<45?3:L<74?4:L<125?5:6;
-      if(!glyph)continue;
-      var x=(i%nx)*cellWidth,y=Math.floor(i/nx)*cellHeight;
-      points.push({x:x,y:y,s:glyph*24,dx:(rand()-.5)*art.width*.57,dy:(rand()-.5)*art.height*.59,
-        alpha:.3+.68*Math.sqrt(L/255),phase:rand()*6.28,star:rand()<.045});
+    ctx.drawImage(photo,(photo.naturalWidth-sw)/2,(photo.naturalHeight-sh)/2,sw,sh,0,0,nx*3,ny*3);
+    var bytes=ctx.getImageData(0,0,nx*3,ny*3).data;
+    if(!bytes[4*(Math.floor(ny*1.5)*nx*3+Math.floor(nx*1.5))+3]){points=[];return;}
+    var lum=new Float32Array(nx*ny),warm=new Float32Array(nx*ny),peaks=new Float32Array(nx*ny);
+    var rand=mulberry32(31),x,y,i,j;
+    for(i=0;i<lum.length;i++){
+      x=i%nx;y=Math.floor(i/nx);
+      for(var n=0;n<9;n++){
+        j=4*((y*3+Math.floor(n/3))*nx*3+x*3+n%3);
+        var v=.213*bytes[j]+.715*bytes[j+1]+.072*bytes[j+2];
+        lum[i]+=v/9;warm[i]+=(bytes[j]-bytes[j+2])/9;peaks[i]=Math.max(peaks[i],v);
+      }
     }
+    var words=['andromeda / M31 / ','M31 + NGC224 + ','messier 31 : ','ANDROMEDA - '];
+    var chars=Array.from(new Set(words.join('')+'.:*+x%@#=;~o'));
+    var colors=['#4855c7','#507fff','#60baff','#a8e4ff','#9a88ff','#cebcff',
+      '#f39888','#ffbc79','#ffdfac','#fff1cf','#fffdf1'];
+    atlas=document.createElement('canvas');atlas.width=chars.length*24;atlas.height=colors.length*36;
+    var pen=atlas.getContext('2d');
+    pen.font='bold 32px monospace';pen.textBaseline='middle';pen.textAlign='center';
+    colors.forEach(function(color,r){
+      pen.fillStyle=color;chars.forEach(function(ch,c){pen.fillText(ch,c*24+12,r*36+18);});
+    });
+    // A small, cached light map keeps the bloom between letters soft.
+    glow=document.createElement('canvas');glow.width=nx;glow.height=ny;
+    var light=glow.getContext('2d');
+    points=[];
+    for(y=0;y<ny;y++){
+      var line=words[Math.floor(rand()*words.length)],offset=Math.floor(rand()*line.length),useWords=rand()<.68;
+      for(x=0;x<nx;x++){
+        i=y*nx+x;
+        var L=lum[i],peak=peaks[i],noise=rand(),star=peak-L>13&&peak>L*1.45;
+        if(L<25&&!star&&noise>(phone ? .016 : .01))continue;
+        var field=L<25||star;
+        var mean=0,count=0;
+        for(var b=-3;b<=3;b+=2)for(var a=-4;a<=4;a+=2){
+          if(x+a<0||x+a>=nx||y+b<0||y+b>=ny)continue;
+          mean+=lum[i+b*nx+a];count++;
+        }
+        var edge=L-mean/count,signal=clamp((L-23+edge*1.65)/150);
+        var strength=Math.pow(signal,.57);
+        var shade=strength;
+        var col=warm[i]>9?(L>156?10:L>121?9:L>86?8:L>59?7:6):
+          (warm[i]>-2&&L>42?(L>68?5:4):shade>.44?3:shade>.25?2:shade>.12?1:0);
+        var ch=useWords&&L>38?line[(x+offset)%line.length]:'.:;=+xox%#@'[Math.round(strength*10)];
+        var alpha=.22+.78*Math.min(1,strength*1.65),scatter=rand()<(L>65 ? .012 : .075);
+        if(field){
+          var power=star?clamp((peak-33)/90):rand()*.28;
+          ch=power>.73?'+':power>.43?'*':power>.25?':':'.';
+          col=rand()<.18?8:rand()<.6?3:5;
+          alpha=.36+power*.64;scatter=!star;
+        }else{
+          if(L<35&&noise>ramp(24,35,L))continue;
+          if(ch===' ')ch='.';
+          light.fillStyle=colors[col];light.globalAlpha=alpha*alpha*(.68+.32*signal);light.fillRect(x,y,1,1);
+        }
+        points.push({x:x*cellWidth,y:y*cellHeight,s:chars.indexOf(ch)*24,c:col*36,
+          dx:scatter?(rand()-.5)*art.width*.42:0,dy:scatter?(rand()-.5)*art.height*.45:0,
+          alpha:alpha,phase:rand()*6.28,star:field,wave:(x/nx-y/ny)*5});
+      }
+    }
+    // Cache settled rows. Only loose characters, stars and highlights move.
+    plate=document.createElement('canvas');plate.width=art.width;plate.height=art.height;
+    var base=plate.getContext('2d');
+    base.globalAlpha=.36;
+    base.drawImage(glow,0,0,art.width,art.height);
+    points=points.filter(function(q){
+      if(q.star||q.dx)return true;
+      base.globalAlpha=q.alpha;
+      base.drawImage(atlas,q.s,q.c,24,36,q.x,q.y,cellWidth,cellHeight);
+      return q.phase<1.5;
+    });
     lastW=w;lastH=h;lastDraw=0;lastProgress=-1;
   }
   function drawInk(p){
     clearTimeout(twinkle);
-    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=.68)return;
-    var now=performance.now(),t=ramp(.0,.38,p);
-    if(lastProgress!==p||now-lastDraw>110){
+    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=.69)return;
+    var now=performance.now(),t=ramp(0,.36,p);
+    if(lastProgress!==p||now-lastDraw>70){
       lastDraw=now;lastProgress=p;
       ink.clearRect(0,0,art.width,art.height);
+      ink.drawImage(plate,0,0);
+      ink.globalCompositeOperation='lighter';
+      var time=now*.0013;
       for(var i=0;i<points.length;i++){
-        var q=points[i],dist=(1-t)*(.75+.23*Math.sin(q.phase));
-        var flash=q.star?Math.pow(.5+.5*Math.sin(now*.002+q.phase),6)*.68:0;
-        ink.globalAlpha=Math.min(1,(.46+.54*t)*q.alpha+flash);
-        ink.drawImage(atlas,q.s,0,24,32,q.x+q.dx*dist,q.y+q.dy*dist,cellWidth,cellHeight);
+        var q=points[i],dist=(1-t)*(1-t);
+        var pulse=q.star ? .78+.22*Math.sin(time+q.phase) :
+          q.dx ? 1-.36*dist : .83*Math.pow(.5+.5*Math.cos(time-q.wave+q.phase),6);
+        ink.globalAlpha=q.alpha*pulse;
+        ink.drawImage(atlas,q.s,q.c,24,36,q.x+q.dx*dist,q.y+q.dy*dist,cellWidth,cellHeight);
       }
+      ink.globalAlpha=1;
+      ink.globalCompositeOperation='source-over';
     }
-    twinkle=setTimeout(function(){drawInk(p);},140);
+    twinkle=setTimeout(function(){drawInk(p);},85);
   }
   function refreshIntro(){
     clearTimeout(twinkle);
@@ -1325,12 +1387,13 @@
   }
   track(intro,function(){return progress(intro);},function(p){
     if(!intro.classList.contains('has-ascii'))return;
-    var mix=ramp(.4,.69,p),title=ramp(.57,.85,p);
+    var mix=ramp(.49,.69,p),title=ramp(.57,.85,p);
     var style=heroEl.style;
-    style.setProperty('--scale',1.19-.19*ramp(0,1,p));
-    style.setProperty('--photo',.23*(1-ramp(0,.28,p))+mix);
+    style.setProperty('--scale',1+.33*ramp(1,.25,p)*ramp(.65,1.4,lastW/lastH));
+    style.setProperty('--photo',mix);style.setProperty('--shade',.18+.82*mix);
+    art.style.transform='scale('+(1+(registration-1)*ramp(.23,.51,p))+')';
     style.setProperty('--ink',1-mix);
-    style.setProperty('--title',title);style.setProperty('--links',title>.05?'auto':'none');style.setProperty('--mono',p<.35?1:0);
+    style.setProperty('--title',title);style.setProperty('--links',title>.05?'auto':'none');
     style.setProperty('--rise',(1-title)*28+'px');
     style.setProperty('--hint',1-ramp(.03,.2,p));
     drawInk(p);
