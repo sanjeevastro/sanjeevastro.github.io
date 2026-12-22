@@ -476,7 +476,7 @@
     .has-ascii .hero {position:sticky;top:0}
     .has-ascii #ascii,.has-ascii .cue {display:block}
     .has-ascii .hero-media {transform:scale(var(--scale,1.2))}
-    .has-ascii .hero-media img {opacity:var(--photo,0);height:var(--frame,100%);margin-block:auto;
+    .has-ascii .hero-media img {filter:grayscale(var(--mono,0));opacity:var(--photo,0);height:var(--frame,100%);margin-block:auto;
       -webkit-mask-image:var(--feather,none);mask-image:var(--feather,none)}
     .has-ascii .hero::after {opacity:var(--shade,1)}
     .has-ascii #ascii {opacity:var(--ink,1)}
@@ -1232,6 +1232,7 @@
   /* ---------- Scroll-linked motion (eased, never hijacks the scroll itself) ---------- */
   var tracks = [], raf = 0;
   function track(el, target, apply) { tracks.push({ el: el, target: target, apply: apply, cur: 0, velocity: 0, ready: false }); }
+  var desktopScroll=window.matchMedia('(pointer: fine), (min-width: 901px) and (hover: hover)');
   var frameTime=0;
   function tick(stamp) {
     if(reduce()||currentRoute!=="home"){raf=0;return;}
@@ -1242,13 +1243,20 @@
       if (!t.el.offsetParent) { t.ready = false; return; }
       var target = t.target();
       if(!t.ready){t.cur=target;t.velocity=0;t.ready=true;}
-      // Critically damped follow, independent of the display refresh rate.
-      var delta=t.cur-target,omega=.028,decay=Math.exp(-omega*dt);
-      var step=(t.velocity+omega*delta)*dt;
-      t.velocity=(t.velocity-omega*step)*decay;
-      t.cur=clamp(target+(delta+step)*decay);
-      if(Math.abs(t.cur-target)>.00008||Math.abs(t.velocity)>.000003)moving=true;
-      else {t.cur=target;t.velocity=0;}
+      if(desktopScroll.matches){
+        // Restore the original mouse-wheel response without carrying velocity between steps.
+        t.velocity=0;
+        var d = target - t.cur;
+        if (Math.abs(d) > 0.0005) { t.cur += d * 0.21; moving = true; } else t.cur = target;
+      }else{
+        // Critically damped follow, independent of the display refresh rate.
+        var delta=t.cur-target,omega=.028,decay=Math.exp(-omega*dt);
+        var step=(t.velocity+omega*delta)*dt;
+        t.velocity=(t.velocity-omega*step)*decay;
+        t.cur=clamp(target+(delta+step)*decay);
+        if(Math.abs(t.cur-target)>.00008||Math.abs(t.velocity)>.000003)moving=true;
+        else {t.cur=target;t.velocity=0;}
+      }
       t.apply(t.cur);
     });
     if(!moving)frameTime=0;
@@ -1461,7 +1469,7 @@
   }
   function drawInk(p){
     clearTimeout(twinkle);
-    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=.72)return;
+    if(reduce()||currentRoute!=='home'||document.hidden||!intro.classList.contains('has-ascii')||p>=(desktopScroll.matches ? .69 : .72))return;
     var now=performance.now(),settled=p>=.44;
     if(lastProgress!==p||now-lastDraw>(batch?38:70)){
       lastDraw=now;lastProgress=p;
@@ -1531,11 +1539,16 @@
   }
   track(intro,function(){return progress(intro);},function(p){
     if(!intro.classList.contains('has-ascii'))return;
-    var mix=ramp(.53,.72,p),title=ramp(.74,.96,p);
+    var desktop=desktopScroll.matches;
+    var mix=desktop?ramp(.4,.69,p):ramp(.53,.72,p);
+    var title=desktop?ramp(.57,.85,p):ramp(.74,.96,p);
     var style=heroEl.style;
     var wide=1+.28*ramp(0,.44,p)*(1-ramp(.72,.97,p))*ramp(.65,1.4,lastW/lastH);
-    style.setProperty('--scale',wide+(zoom-1)*ramp(.72,.97,p));
-    style.setProperty('--photo',mix);style.setProperty('--shade',.18+.82*mix);
+    var scale=desktop&&zoom===1 ? 1.19-.19*ramp(0,1,p) : wide+(zoom-1)*ramp(.72,.97,p);
+    style.setProperty('--scale',scale);
+    style.setProperty('--photo',mix+(desktop ? .23*(1-ramp(0,.28,p)):0));
+    style.setProperty('--mono',desktop&&p<.35?1:0);
+    style.setProperty('--shade',.18+.82*mix);
     style.setProperty('--ink',1-mix);
     style.setProperty('--title',title);style.setProperty('--links',title>.05?'auto':'none');
     style.setProperty('--rise',(1-title)*28+'px');
